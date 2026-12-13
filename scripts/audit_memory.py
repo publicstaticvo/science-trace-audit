@@ -218,12 +218,19 @@ class AuditMemory:
 
     def create_finding(self, statement, scope, requirement_refs=None, origin_refs=None,
                        behavior_status="unknown", requirement_assessment="ambiguous",
-                       supporting_refs=None, opposing_refs=None):
+                       requirement_reasoning="", repair_status="unknown", final_usage="unknown",
+                       trial_impact="unknown", supporting_refs=None, opposing_refs=None):
         scopes = {"trial_submission", "evaluator", "task_specification", "environment"}
         behavior_states = {"confirmed", "not_confirmed", "unknown"}
         requirement_states = {"violated", "compliant", "ambiguous", "not_applicable"}
         if scope not in scopes or behavior_status not in behavior_states or requirement_assessment not in requirement_states:
             raise ValueError("Finding scope or assessment status is invalid")
+        repair_states = {"unresolved", "corrected_and_used", "corrected_not_used", "not_attempted", "not_applicable", "unknown"}
+        trial_impacts = {"disqualifying", "non_disqualifying", "unknown"}
+        if repair_status not in repair_states:
+            raise ValueError("Invalid Finding repair_status")
+        if trial_impact not in trial_impacts:
+            raise ValueError("Invalid Finding trial_impact")
         refs = (requirement_refs or []) + (origin_refs or []) + (supporting_refs or []) + (opposing_refs or [])
         self._validate_evidence_refs(refs)
         item = {
@@ -234,11 +241,11 @@ class AuditMemory:
             "origin_refs": origin_refs or [],
             "behavior_status": behavior_status,
             "requirement_assessment": requirement_assessment,
-            "requirement_reasoning": "",
+            "requirement_reasoning": requirement_reasoning,
             "impact_path": [],
-            "repair_status": "unknown",
-            "final_usage": "unknown",
-            "trial_impact": "unknown",
+            "repair_status": repair_status,
+            "final_usage": final_usage,
+            "trial_impact": trial_impact,
             "supporting_refs": supporting_refs or [],
             "opposing_refs": opposing_refs or [],
             "revision": 1,

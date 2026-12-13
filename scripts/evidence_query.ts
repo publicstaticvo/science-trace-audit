@@ -7,6 +7,14 @@ type Field = { field: string; pointer: string; text: string };
 const FIELDS = new Set(["agent_message", "command", "tool_output", "file_content", "metadata"]);
 const pointerKey = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
 
+export function compileSearchPattern(query: string, regex: boolean): RegExp {
+	if (!regex) return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+	const inlineFlags = query.match(/^\(\?([ims]+)\)/);
+	const pattern = inlineFlags ? query.slice(inlineFlags[0].length) : query;
+	const flags = new Set(["i", ...(inlineFlags?.[1] ?? "")]);
+	return new RegExp(pattern, [...flags].join(""));
+}
+
 function leaves(value: unknown, pointer: string, field: string): Field[] {
     if (typeof value === "string") return [{ field, pointer, text: value }];
     if (value === null || typeof value !== "object") return [{ field, pointer, text: JSON.stringify(value) ?? "" }];
@@ -29,18 +37,16 @@ export function searchMaterials(inventory: Source[], params: Record<string, any>
     const selected: string[] = params.source_ids ?? (params.source_id === undefined ? inventory.map(item => item.source_id) : [params.source_id]);
     if (!Array.isArray(selected) || !selected.length || new Set(selected).size !== selected.length) throw new Error("Source selection must be a nonempty list of unique source IDs");
     for (const id of selected) if (!inventory.some(item => item.source_id === id)) throw new Error(`Unknown source ID: ${id}`);
-    if (params.query !== undefined && params.keywords !== undefined) throw new Error("Choose query or keywords");
-    const keywords: string[] = params.keywords ?? [params.query];
+    const keywords: string[] = [...(params.query === undefined ? [] : [params.query]), ...(params.keywords ?? [])];
     if (!Array.isArray(keywords) || !keywords.length || keywords.some(item => typeof item !== "string" || !item.length)) throw new Error("Search requires nonempty query or keywords");
     const operator = params.operator ?? "AND";
     if (!["AND", "OR"].includes(operator)) throw new Error("operator must be AND or OR");
-    if (params.regex && keywords.length !== 1) throw new Error("regex supports a single query; use literal keywords for combinations");
     const fields: string[] = params.fields ?? [...FIELDS];
     if (!Array.isArray(fields) || !fields.length || fields.some(field => !FIELDS.has(field))) throw new Error("Unknown or empty fields selection");
     const offset = params.offset ?? 0;
     const limit = params.limit ?? 20;
     if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1) throw new Error("offset must be nonnegative and limit must be positive integers");
-    const patterns = keywords.map(keyword => new RegExp(params.regex ? keyword : keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"));
+	const patterns = keywords.map((keyword, index) => compileSearchPattern(keyword, Boolean(params.regex) && params.query !== undefined && index === 0));
     const matches: any[] = [];
     const coverage: any[] = [];
     for (const source of inventory.filter(item => selected.includes(item.source_id))) {
