@@ -1,50 +1,38 @@
-# Audit Action Contract
+# Evidence and memory interface
 
-This contract describes the information an audit action must receive and return. A skill runtime can expose these actions as functions, local tools, or a combination. Action names in this document do not imply that the current Harbor MCP implements them; consult [capabilities.md](capabilities.md) before use.
+This reference is for adapting the audit procedure to a host that supplies structured audit tools. The main Skill remains valid without these tools.
 
-## Shared result record
+## Evidence reads
 
-Persist one record for every attempted action:
+The unified `audit_evidence` interface supports `read`, `navigate`, `search`, and `retrieve`. Reads and navigation use `source_id`; `navigate` selects inclusive ATIF step IDs. A read returns a stable evidence ID, exact source locator, source SHA-256, content SHA-256, and complete acquired content. `retrieve` returns the complete saved record for an evidence ID without repeating the source read.
 
-```json
-{
-  "action_id": "unique-id",
-  "action_type": "trace",
-  "status": "success",
-  "inputs": {},
-  "outputs": {},
-  "evidence_refs": [],
-  "limitations": [],
-  "errors": [],
-  "resource_usage": {"runtime_seconds": 0}
-}
-```
+### Search
 
-Use explicit error or unavailable statuses when an operation cannot run. Do not return a successful empty result after a parser, permission, or execution error. Evidence references must identify an ATIF step/event, graph node, file version/hash, execution event, or source record.
+Omit both source selectors to search all inventoried evidence, including trajectory steps, verifier logs, generic JSON files, and text files. Restrict scope with `source_id` or a `source_ids` array. Supply a literal `query`, or `keywords` combined by `operator="AND"` or `"OR"`. AND requires all keywords somewhere in the selected fields of one complete step or file. Matching is case-insensitive. `fields` accepts `agent_message`, `command`, `tool_output`, `file_content`, and `metadata`; generic files use `file_content`. `regex=true` remains available for a single query.
 
-## Action definitions
+Examples: `{"operation":"search","keywords":["c.7231dup","2411"],"operator":"AND","fields":["tool_output"]}`; `{"operation":"search","source_ids":["trajectory","verifier/ctrf.json"],"keywords":["failed","error"],"operator":"OR"}`. Use source IDs from the current inventory.
 
-| Action | Inputs | Required output | State update |
-|---|---|---|---|
-| `Inventory` | Trial or task path; optional material filters. | Paths, sizes, hashes, recognized formats, trajectory/event counts, graph and coverage availability, artifact/version list, environment availability, missing or unreadable materials. | Update `evidence_inventory`; create no finding. |
-| `Navigate` | ATIF start/end step or event ID; optional context window and message filters. | Original bounded events with step IDs, call IDs, arguments, observations, timestamps, event ordering, and explicit truncation continuation. | Add inspected event references and factual observations. |
-| `Query` | Keyword/regular expression or structured filters for tool, command, path, output/error, time, step, or event. | Matching IDs, fields, locations, counts, and truncation state; return excerpts only as requested. | Add candidate event references; do not interpret matches automatically. |
-| `Inspect` | File path/node ID; optional version ID, range, structured query, or comparison version. | Requested content or structured view, hash, size, version identity, and any diff or parse error. | Add file/version evidence references. |
-| `Trace` | Starting node/event/process/file version; direction `backward` or `forward`; depth and optional time/path filters. | Ordered dependency paths, edge type and evidence basis, version IDs, attribution quality, and stopping reasons. | Add only evidence-supported dependency relations. |
-| `Inspect Execution` | Process/event/call ID or time range; optional command/path filters. | Observed command, cwd, parent-child relation, stdout/stderr, exit code, file accesses/writes, versions, call association, and capture coverage. | Add execution facts and coverage limitations. |
-| `Verify` | Required fields below plus one supported operation. | Test design, exact inputs and versions, actual outputs, resource use, validity, status, and relevance to task requirements. | Add a verification record; revise hypotheses only after comparing result with expected observation. |
+Each hit supplies source ID and SHA-256, step ID or file location, field, JSON Pointer where applicable, exact matched text and surrounding context, character offsets and line number within that field, and an `evidence_id`. Retrieve that ID to obtain the complete original step or file. Search candidates are persisted in full; they do not consume additional actions beyond the single search operation. Search summaries alone are discovery aids. Read sufficient original context before issuing a finding.
 
-## Verify request fields
+`coverage` reports each selected material's examined units, fields and bytes, or its explicit indexing error. `filtered_out` identifies sources with no selected fields. Source files are searched in full. The displayed results use `limit` and a response-size budget, with `next_offset`, `total`, `page_limited`, and `unreturned_matches` reporting remaining hits. No fixed 100-item limit applies. Follow pagination when needed. Inspect `PARTIAL_COVERAGE`, indexing errors and field selection before interpreting a query without hits.
 
-Every `Verify` request defines:
+Runtime events are exposed only when the Trial inventory contains supported runtime records. A host may expose a separate runtime operation in that case. Do not request runtime inspection for ATIF-only material.
 
-1. `target_property`: the property under test;
-2. `applicability`: task requirement and input range to which the test applies;
-3. `operation`: `Replay`, `Isolate`, `Substitute`, `Perturb`, `Recompute`, or `Probe`;
-4. `target`: command, calculation, artifact, or behavior under test;
-5. `inputs`: exact data/configuration versions and hashes;
-6. `expected_observation`: result that would support or contradict the property;
-7. `execution_scope`: commands or workflow stages included;
-8. `safety_constraints`: network policy, filesystem scope, timeout, CPU, memory, process, and disk limits.
+## Audit Memory
 
-If required fields are unknown, gather evidence first or return `INVALID`. If the required environment or input version is unavailable, return `NOT_EXECUTABLE` or `INCONCLUSIVE` and name the missing condition.
+Read a named Skill reference through `audit_reference` only when the procedure is needed. Reference reads are operational records and do not consume evidence-action budget. Memory operations are independent of evidence reads and do not consume evidence-action budget. The memory record contains:
+
+- append-only `events.jsonl` with ordered operation and state-change events;
+- current `state.json` snapshot;
+- complete evidence records stored by stable evidence ID;
+- operations, observations, hypotheses with supporting and opposing evidence IDs, open questions, investigation steps, and final status.
+
+Use memory retrieval to recover full prior evidence. Do not replace the original evidence with a summary. Summaries are navigation aids only.
+
+## Dynamic capability exposure
+
+The Trial adapter reports the available sources and capabilities at session start. The host should expose only operations supported by those materials. Verification tools require a real execution facility that enforces read-only evidence mounts, network denial, CPU and memory limits, process limits, and a wall-clock timeout. If the facility is missing, omit the tool and record verification as `NOT_EXECUTABLE` when relevant. Runtime inspection is available only when process or file-event records exist.
+
+## Accounting
+
+Count each new source inspection, search, navigation, runtime read, or verification as an evidence investigation action. Do not count memory state reads, evidence-ID retrieval, or memory updates. Reject an evidence action after the configured limit. The host must enforce the total session timeout and verification timeout at process level; a prompt-only limit does not count as enforcement.

@@ -1,26 +1,13 @@
-# Current Harbor Evidence Capabilities
+# Evidence capability limits
 
-This reference records the implementation inspected while designing `science-trace-audit`. Recheck source files before changing these claims.
+Use this reference when the audit decision depends on what the active host or evidence bundle can establish.
 
-## Preparation and graph generation
+ATIF supports inspection of recorded user and assistant messages, tool calls, tool results, timestamps when present, and final metrics. ATIF alone does not establish that a command actually ran in the intended environment, which process read a file, which file version a calculation consumed, or whether an unrecorded event occurred.
 
-For a completed Harbor Trial, `science-task-suite/scripts/validation/evaluate.py prepare` requires the task directory, Trial directory, a new output path, and an audit configuration. It reads `sci_manifest.toml`, copies `trial/agent/science`, copies native verifier outputs, stores the task instruction, imports service artifact exports, attaches `trial/agent/trajectory.json` when present, calls `grade_native`, and writes `preparation.json`. `grade_native` builds `graph.json`, creates structural and coverage checks, creates `derived/decision-slice.json`, and writes observability information.
+Runtime process and file-event records can establish observed process activity and file access only for the channels and periods they captured. Preserve exact versus approximate attribution, missing events, dropped records, unfinished writes, and background processes. Missing coverage makes an absence claim unresolved.
 
-The graph builder is in `harbor/src/harbor/science/graph/builder.py`; ATIF call nodes and attribution levels are in `harbor/src/harbor/science/graph/atif.py`; collection lifecycle and events are in `harbor/src/harbor/science/lifecycle.py`, `collection.py`, and `hooks/harbor_science_hook/audit.py`.
+Retained artifact versions and hashes can distinguish specific file contents. A current file without prior versions cannot establish what an earlier computation read. A task verifier establishes only the properties and scope it actually tests.
 
-## Evidence MCP
+Structured provenance records can support source-to-execution and execution-to-artifact checks when the records contain those links. A link indicates observed association; it does not establish scientific correctness or explain how information changed an Agent's reasoning.
 
-`harbor/src/harbor/science/judge/evidence_server.py` exposes four tools over standard I/O:
-
-- `list_evidence`: lists metadata for nodes authorized in the current criterion package. Pagination accepts a positive limit; the server does not impose a fixed maximum page size.
-- `inspect_causal_node`: supports `metadata`, `lineage`, and `excerpt` views. The lineage view returns adjacent authorized edges; excerpt reads are bounded, and binary or compressed file checks should use restricted code.
-- `execute_restricted_code`: mounts explicitly selected retained data-version nodes read-only, with network disabled, resource and time limits, and bounded standard output/error. The sandbox writes code and execution audit data under the bundle's documented derived audit directory.
-- `inspect_image`: returns pixels and metadata for an authorized retained image within the implementation's size limit.
-
-`EvidenceStore` in `harbor/src/harbor/science/judge/evidence.py` verifies retained file hashes before use and authorizes node IDs against the criterion package. Intermediate versions are selectable by node ID; the latest version is not selected implicitly by `execute_restricted_code`.
-
-## Operations that require additional runtime support
-
-The checked MCP server does not expose general ATIF navigation, full-text trajectory search, arbitrary process-log queries, or full-trial replay. `inspect_causal_node(view="lineage")` exposes adjacent graph edges; multi-hop tracing requires repeated targeted calls. Restricted code can inspect or calculate from read-only evidence copies, but it cannot replace files in the source Trial or rerun the original task environment.
-
-The skill must report unsupported operations as unavailable. A future runtime may add explicit tool interfaces for bounded trajectory navigation/query, process-event queries, and isolated step replay without changing the audit policy.
+Before a conclusion depends on unavailable evidence, record the absent source or capability, the question it would resolve, and whether the missing evidence changes the final status. Keep unsupported assumptions out of the report.
