@@ -41,6 +41,8 @@ For long trajectories, search for candidate evidence and then retrieve the neces
 
 When earlier evidence is needed, retrieve its complete record by evidence ID. Do not repeat a source read solely because the conversation context changed. Memory reads and working-memory updates are bookkeeping; they do not count as evidence investigation actions. Preserve the full evidence record even when the working summary is shortened.
 
+Maintain a structured review state for each material Finding: observed facts with exact values and meanings, source references, relevant versions and their identity limits, and the specific checks still needed. When the host restores a pre-compaction review checkpoint, use it to resume unresolved investigations and retrieve complete referenced evidence as needed. Record whether each pending check is resolved or blocked and why; a context change does not resolve a scientific or task-level question.
+
 Use prior audit findings and observations to prioritize investigation, but treat them as hypotheses rather than established facts. When a material concern involves a particular decision or result, perform targeted path verification instead of redoing the entire task.
 
 Starting from the relevant decision or computation, follow the actual path taken by the Agent in chronological order. Verify its prerequisites, inputs, execution, outputs, downstream use, and connection to the final result. Preserve the original branch and relevant input versions. Do not replace the Agent's approach with an independently preferred solution. If the path contains alternative branches, retries, corrections, or overwritten results, follow them and determine which outputs ultimately contributed to the submitted result.

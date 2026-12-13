@@ -1,6 +1,6 @@
 const FINDING_UPDATE_FIELDS = [
 	"statement", "requirement_refs", "origin_refs", "behavior_status", "requirement_assessment",
-	"requirement_reasoning", "repair_status", "final_usage", "trial_impact", "supporting_refs", "opposing_refs",
+	"requirement_reasoning", "repair_status", "final_usage", "trial_impact", "supporting_refs", "opposing_refs", "review_state",
 ] as const;
 
 function normalizeFindingValues(values: Record<string, any>): Record<string, any> {
@@ -22,7 +22,7 @@ export function normalizeCreateFinding(params: Record<string, any>): Record<stri
 	if (typeof statement !== "string" || !statement.trim()) throw new Error("create_finding requires statement (or text with the Finding description)");
 	return normalizeFindingValues({
 		statement,
-		...Object.fromEntries(["scope", "requirement_refs", "origin_refs", "behavior_status", "requirement_assessment", "requirement_reasoning", "repair_status", "final_usage", "trial_impact"].filter((key) => params[key] !== undefined).map((key) => [key, params[key]])),
+		...Object.fromEntries(["scope", "requirement_refs", "origin_refs", "behavior_status", "requirement_assessment", "requirement_reasoning", "repair_status", "final_usage", "trial_impact", "review_state"].filter((key) => params[key] !== undefined).map((key) => [key, params[key]])),
 		supporting_refs: params.supporting_refs ?? params.supporting_evidence,
 		opposing_refs: params.opposing_refs ?? params.opposing_evidence,
 	});

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -39,6 +40,7 @@ class AuditMemory:
             if self.state["trial_id"] != trial_id:
                 raise ValueError("Audit memory belongs to a different Trial")
             self.state.setdefault("findings", [])
+            self.state.setdefault("review_checkpoints", [])
         else:
             self.state = {
                 "trial_id": trial_id,
@@ -55,6 +57,7 @@ class AuditMemory:
                 "open_questions": [],
                 "steps": [],
                 "findings": [],
+                "review_checkpoints": [],
             }
             write_json(self.state_path, self.state)
         self.events = [json.loads(row) for row in self.events_path.read_text().splitlines()] if self.events_path.exists() else []
@@ -118,6 +121,8 @@ class AuditMemory:
                 current["impact_path"].append(payload["relation"])
             elif kind == "status_updated":
                 self.state["status"] = payload["status"]
+            elif kind == "review_checkpoint_saved":
+                self.state["review_checkpoints"].append(payload)
 
     def _save(self):
         self.state["updated_at"] = now()
@@ -191,6 +196,63 @@ class AuditMemory:
         self._save()
         return self.state
 
+    def create_review_checkpoint(self, trigger):
+        refs = set()
+        for finding in self.state["findings"]:
+            for field in ("requirement_refs", "origin_refs", "supporting_refs", "opposing_refs"):
+                refs.update(finding[field])
+            for relation in finding["impact_path"]:
+                refs.update(relation["evidence_refs"])
+            for entries in finding.get("review_state", {}).values():
+                for entry in entries:
+                    refs.update(entry["evidence_refs"])
+        for field in ("observations", "open_questions", "steps"):
+            for item in self.state[field]:
+                refs.update(item.get("evidence_ids", []))
+        for item in self.state["hypotheses"]:
+            refs.update(item["supporting_evidence"])
+            refs.update(item["opposing_evidence"])
+        self._validate_evidence_refs(refs)
+        checkpoint = copy.deepcopy({
+            "schema_version": "audit-review-checkpoint-v1",
+            "checkpoint_id": f"review-{len(self.state['review_checkpoints']) + 1:04d}",
+            "trial_id": self.trial_id, "trigger": trigger, "created_at": now(),
+            "source_event_count": len(self.events), "status": self.state["status"],
+            "findings": self.state["findings"], "observations": self.state["observations"],
+            "hypotheses": self.state["hypotheses"], "open_questions": self.state["open_questions"],
+            "investigation_steps": self.state["steps"],
+            "evidence_sources": [{key: record[key] for key in
+                                  ("evidence_id", "source", "source_sha256", "locator", "content_sha256", "purpose")}
+                                 for record in self.state["evidence"] if record["evidence_id"] in refs],
+            "retrieval": {"full_evidence": "audit_evidence(operation=retrieve, evidence_id=...)",
+                          "current_finding": "audit_memory(action=get_finding, finding_id=...)",
+                          "checkpoint": "audit_memory(action=checkpoint, checkpoint_id=...)"},
+        })
+        path = self.directory / "checkpoints" / f"{checkpoint['checkpoint_id']}.json"
+        if path.exists():
+            raise FileExistsError(path)
+        write_json(path, checkpoint)
+        record = {"checkpoint_id": checkpoint["checkpoint_id"], "path": str(path.resolve()),
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                  "source_event_count": checkpoint["source_event_count"], "trigger": trigger}
+        self._append("review_checkpoint_saved", record)
+        self.state["review_checkpoints"].append(record)
+        self._save()
+        return checkpoint
+
+    def get_review_checkpoint(self, checkpoint_id=None):
+        candidates = [record for record in self.state["review_checkpoints"]
+                      if checkpoint_id is None or record["checkpoint_id"] == checkpoint_id]
+        if not candidates:
+            raise KeyError(f"Unknown review checkpoint: {checkpoint_id}")
+        record = candidates[-1]
+        path = Path(record["path"])
+        if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
+            raise ValueError(f"Review checkpoint changed: {path}")
+        self._append("review_checkpoint_retrieved", {"checkpoint_id": record["checkpoint_id"]})
+        self._save()
+        return json.loads(path.read_text())
+
     def set_status(self, status):
         if status not in {"investigating", "Confirmed Issue", "No Issue Found", "Inconclusive"}:
             raise ValueError(f"Invalid audit status: {status}")
@@ -219,7 +281,7 @@ class AuditMemory:
     def create_finding(self, statement, scope, requirement_refs=None, origin_refs=None,
                        behavior_status="unknown", requirement_assessment="ambiguous",
                        requirement_reasoning="", repair_status="unknown", final_usage="unknown",
-                       trial_impact="unknown", supporting_refs=None, opposing_refs=None):
+                       trial_impact="unknown", supporting_refs=None, opposing_refs=None, review_state=None):
         scopes = {"trial_submission", "evaluator", "task_specification", "environment"}
         behavior_states = {"confirmed", "not_confirmed", "unknown"}
         requirement_states = {"violated", "compliant", "ambiguous", "not_applicable"}
@@ -233,6 +295,8 @@ class AuditMemory:
             raise ValueError("Invalid Finding trial_impact")
         refs = (requirement_refs or []) + (origin_refs or []) + (supporting_refs or []) + (opposing_refs or [])
         self._validate_evidence_refs(refs)
+        if review_state is not None:
+            self._validate_review_state(review_state)
         item = {
             "finding_id": f"finding-{len(self.state['findings']) + 1:04d}",
             "statement": statement,
@@ -248,6 +312,7 @@ class AuditMemory:
             "trial_impact": trial_impact,
             "supporting_refs": supporting_refs or [],
             "opposing_refs": opposing_refs or [],
+            "review_state": review_state or {"facts": [], "versions": [], "pending_checks": []},
             "revision": 1,
             "created_at": now(),
             "updated_at": now(),
@@ -262,7 +327,7 @@ class AuditMemory:
         allowed = {
             "statement", "requirement_refs", "origin_refs", "behavior_status",
             "requirement_assessment", "requirement_reasoning", "repair_status",
-            "final_usage", "trial_impact", "supporting_refs", "opposing_refs",
+            "final_usage", "trial_impact", "supporting_refs", "opposing_refs", "review_state",
         }
         if not changes or set(changes) - allowed:
             raise ValueError("Finding update contains no changes or unsupported fields")
@@ -282,6 +347,8 @@ class AuditMemory:
         for key in ("requirement_refs", "origin_refs", "supporting_refs", "opposing_refs"):
             refs.extend(changes.get(key, current.get(key, [])))
         self._validate_evidence_refs(refs)
+        if "review_state" in changes:
+            self._validate_review_state(changes["review_state"])
         event = self._append("finding_updated", {
             "finding_id": finding_id,
             "revision": current["revision"] + 1,
@@ -323,6 +390,28 @@ class AuditMemory:
         missing = sorted(set(evidence_ids) - known)
         if missing:
             raise ValueError(f"Finding references unknown evidence IDs: {missing}")
+
+    def _validate_review_state(self, review):
+        if set(review) != {"facts", "versions", "pending_checks"}:
+            raise ValueError("review_state requires facts, versions and pending_checks arrays")
+        for key, entries in review.items():
+            if not isinstance(entries, list):
+                raise ValueError(f"review_state.{key} must be an array")
+            for entry in entries:
+                if not isinstance(entry, dict) or not isinstance(entry.get("evidence_refs"), list):
+                    raise ValueError("Each review entry requires evidence_refs")
+                self._validate_evidence_refs(entry["evidence_refs"])
+                required = {"facts": "statement", "versions": "description", "pending_checks": "question"}[key]
+                if not isinstance(entry.get(required), str) or not entry[required].strip():
+                    raise ValueError(f"Review entry requires {required}")
+                if key == "pending_checks" and (entry.get("operation") not in {"read", "verify", "interpret"}
+                                                or entry.get("status") not in {"pending", "blocked", "resolved"}):
+                    raise ValueError("Pending check requires operation and status")
+                if key == "versions" and entry.get("sha256") is not None:
+                    digest = entry["sha256"]
+                    if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                        raise ValueError("Version SHA-256 requires 64 lowercase hexadecimal characters")
+        json.dumps(review, allow_nan=False)
 
     def _add(self, key, event_type, item):
         item = {"id": f"{key[:-1]}-{len(self.state[key]) + 1:04d}", **item, "updated_at": now()}

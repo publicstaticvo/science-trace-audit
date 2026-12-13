@@ -5,7 +5,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { searchMaterials } from "./evidence_query.ts";
-import { compactReviewedAuditMemory, resolveEvidenceSource, resolveSkillResourcePath, skillResourceNames } from "./context_compaction.ts";
+import { checkpointContextMessage, compactReviewedAuditMemory, resolveEvidenceSource, resolveSkillResourcePath, skillResourceNames } from "./context_compaction.ts";
 import { normalizeCreateFinding, normalizeFindingUpdate } from "./audit_tool_contract.ts";
 
 const SEARCH_PARAMS = Type.Object({
@@ -37,6 +37,11 @@ const repairStatusInputs = [...repairStatuses, "unrepaired", "not_repaired", "no
 const trialImpactInputs = [...trialImpacts, "potentially_disqualifying", "unresolved", "not_established"] as const;
 const relationTypes = ["PRODUCED", "CONSUMED_BY", "TRANSFORMED_INTO", "SUPERSEDED_BY", "REPORTED_AS", "VALIDATED_BY"] as const;
 const relationBases = ["observed", "reconstructed", "inferred"] as const;
+const reviewState = Type.Object({
+	facts: Type.Array(Type.Object({ statement: Type.String(), values: Type.Optional(Type.Record(Type.String(), Type.Unknown())), evidence_refs: Type.Array(Type.String()) })),
+	versions: Type.Array(Type.Object({ description: Type.String(), sha256: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })), evidence_refs: Type.Array(Type.String()) })),
+	pending_checks: Type.Array(Type.Object({ question: Type.String(), operation: Type.Union([Type.Literal("read"), Type.Literal("verify"), Type.Literal("interpret")]), status: Type.Union([Type.Literal("pending"), Type.Literal("blocked"), Type.Literal("resolved")]), reason: Type.Optional(Type.String()), evidence_refs: Type.Array(Type.String()) })),
+});
 const findingFields = {
 	scope: Type.Union(scopes.map((value) => Type.Literal(value))),
 	behavior_status: Type.Optional(Type.Union(behaviorInputs.map((value) => Type.Literal(value)))),
@@ -47,8 +52,10 @@ const findingFields = {
 	supporting_evidence: Type.Optional(Type.Array(Type.String())), opposing_evidence: Type.Optional(Type.Array(Type.String())),
 	repair_status: Type.Optional(Type.Union(repairStatusInputs.map((value) => Type.Literal(value)))), final_usage: Type.Optional(Type.String()),
 	trial_impact: Type.Optional(Type.Union(trialImpactInputs.map((value) => Type.Literal(value)))),
+	review_state: Type.Optional(reviewState),
 };
 const findingChangeFields = {
+	review_state: Type.Optional(reviewState),
 	statement: Type.Optional(Type.String()), requirement_refs: Type.Optional(Type.Array(Type.String())), origin_refs: Type.Optional(Type.Array(Type.String())),
 	behavior_status: Type.Optional(Type.Union(behaviorInputs.map((value) => Type.Literal(value)))),
 	requirement_assessment: Type.Optional(Type.Union(requirementAssessmentInputs.map((value) => Type.Literal(value)))),
@@ -60,6 +67,7 @@ const MEMORY_PARAMS = Type.Union([
 	Type.Object({ action: Type.Literal("state") }),
 	Type.Object({ action: Type.Literal("retrieve"), evidence_id: Type.String() }),
 	Type.Object({ action: Type.Literal("get_finding"), finding_id: Type.String() }),
+	Type.Object({ action: Type.Literal("checkpoint"), checkpoint_id: Type.Optional(Type.String()) }),
 	Type.Object({ action: Type.Literal("observation"), text: Type.String(), evidence_ids: Type.Array(Type.String()) }),
 	Type.Object({ action: Type.Literal("hypothesis"), text: Type.String(), supporting_evidence: Type.Optional(Type.Array(Type.String())), opposing_evidence: Type.Optional(Type.Array(Type.String())) }),
 	Type.Object({ action: Type.Literal("open_question"), text: Type.String(), evidence_ids: Type.Optional(Type.Array(Type.String())) }),
@@ -126,7 +134,20 @@ function contentFor(source: Record<string, unknown>, params: Record<string, unkn
 export default function scienceTraceAudit(pi: ExtensionAPI) {
 	const manifest = loadManifest();
 	const byId = new Map(manifest.inventory.map((item: Record<string, unknown>) => [item.source_id, item]));
-	pi.on("context", (event) => ({ messages: compactReviewedAuditMemory(event.messages as Array<Record<string, any>>) as any }));
+	let reviewCheckpoint: Record<string, any> | undefined;
+	const existingMemory = JSON.parse(readFileSync(path.join(process.env.SCIENCE_TRACE_AUDIT_MEMORY_DIR!, "state.json"), "utf8"));
+	if (existingMemory.review_checkpoints?.length) reviewCheckpoint = runMemory("mutate", { action: "get_review_checkpoint" });
+	pi.on("session_before_compact", (event) => {
+		runMemory("mutate", { action: "create_review_checkpoint", trigger: event.reason });
+	});
+	pi.on("session_compact", (event) => {
+		reviewCheckpoint = runMemory("mutate", { action: "get_review_checkpoint" });
+		runMemory("operation", { operation: "review_checkpoint_restored", inputs: { checkpoint_id: reviewCheckpoint.checkpoint_id, compaction_entry_id: event.compactionEntry.id }, details: { checkpoint_characters: JSON.stringify(reviewCheckpoint).length, transport: "context event, full checkpoint JSON" } });
+	});
+	pi.on("context", (event) => {
+		const messages = compactReviewedAuditMemory(event.messages as Array<Record<string, any>>);
+		return { messages: (reviewCheckpoint ? [checkpointContextMessage(reviewCheckpoint), ...messages] : messages) as any };
+	});
 	const base = {
 		name: "audit_evidence",
 		label: "Audit Evidence",
@@ -197,6 +218,7 @@ export default function scienceTraceAudit(pi: ExtensionAPI) {
 		async execute(_toolCallId, params) {
 			const action = String(params.action);
 			if (action === "state") return { content: [{ type: "text", text: JSON.stringify(runMemory("state", {}), null, 2) }] };
+			if (action === "checkpoint") return { content: [{ type: "text", text: JSON.stringify(runMemory("mutate", { action: "get_review_checkpoint", checkpoint_id: params.checkpoint_id }), null, 2) }] };
 			if (action === "retrieve") return { content: [{ type: "text", text: JSON.stringify(runMemory("get-evidence", { evidence_id: params.evidence_id }), null, 2) }] };
 			if (action === "get_finding") return { content: [{ type: "text", text: JSON.stringify(runMemory("state", {}).findings.find((finding: Record<string, unknown>) => finding.finding_id === params.finding_id) ?? (() => { throw new Error(`Unknown Finding ID: ${params.finding_id}`); })(), null, 2) }] };
 			if (action === "create_finding") {

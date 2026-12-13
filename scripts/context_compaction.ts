@@ -81,11 +81,26 @@ function stateSummary(state: Record<string, any>) {
 			repair_status: finding.repair_status,
 			trial_impact: finding.trial_impact,
 			revision: finding.revision,
+			requirement_refs: finding.requirement_refs,
+			origin_refs: finding.origin_refs,
+			supporting_refs: finding.supporting_refs,
+			opposing_refs: finding.opposing_refs,
+			requirement_reasoning: finding.requirement_reasoning,
+			impact_path: finding.impact_path,
+			final_usage: finding.final_usage,
+			review_state: finding.review_state,
 		})),
 		open_questions: (state.open_questions ?? []).map((item: Record<string, any>) => ({ id: item.id, text: item.text, status: item.status })),
 		latest_observations: (state.observations ?? []).slice(-5).map((item: Record<string, any>) => ({ id: item.id, text: item.text, evidence_ids: item.evidence_ids })),
 		latest_steps: (state.steps ?? []).slice(-5).map((item: Record<string, any>) => ({ id: item.id, text: item.text, status: item.status })),
 		full_memory: "Use audit_memory(action=state) for the complete current snapshot; use get_finding with finding_id for a complete Finding; use audit_evidence(operation=retrieve, evidence_id=...) for full historical evidence.",
+	};
+}
+
+export function checkpointContextMessage(checkpoint: Record<string, any>): ContextMessage {
+	return {
+		role: "user", timestamp: Date.now(),
+		content: [{ type: "text", text: "Persisted audit review checkpoint from immediately before native compaction. This records prior observations and hypotheses, not new source evidence. Resume material pending checks using the referenced full evidence; a checkpoint does not establish their outcome. Later memory updates supersede this snapshot.\n" + JSON.stringify(checkpoint) }],
 	};
 }
 

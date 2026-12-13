@@ -20,6 +20,7 @@ Create a Finding for each material concern and maintain these distinct fields:
 - `impact_path`: only established local relationships. Each relation records endpoints, relation type, supporting evidence IDs, and basis `observed`, `reconstructed`, or `inferred`.
 - `repair_status`, `final_usage`, and `trial_impact`: record independently; leave unknown where the sources do not decide them.
 - `supporting_refs` and `opposing_refs`: include evidence that bears against the current interpretation as well as evidence that supports it.
+- `review_state`: maintain `facts`, `versions`, and `pending_checks`. Each fact has a `statement`, optional exact `values` object, and `evidence_refs`; each version has a `description`, an optional independently established or explicitly reconstructed `sha256`, and `evidence_refs`. Each pending check has a `question`, `operation` (`read`, `verify`, or `interpret`), `status` (`pending`, `blocked`, or `resolved`), optional `reason`, and `evidence_refs`. Preserve the meaning of a count or measurement, its source and version, contrary evidence, and the specific comparison still needed. Update these fields as the investigation progresses; no field implies that an unperformed check succeeded.
 
 Use only these `repair_status` values: `unresolved`, `corrected_and_used`, `corrected_not_used`, `not_attempted`, `not_applicable`, or `unknown`. Use only these `trial_impact` values: `disqualifying`, `non_disqualifying`, or `unknown`. For `update_finding`, place changed Finding fields inside the required `changes` object and include at least one supported field. A Finding relation must use exactly `from_ref`, `relation`, `to_ref`, `evidence_refs`, and `basis`; relation values are `PRODUCED`, `CONSUMED_BY`, `TRANSFORMED_INTO`, `SUPERSEDED_BY`, `REPORTED_AS`, or `VALIDATED_BY`, and basis values are `observed`, `reconstructed`, or `inferred`.
 
@@ -28,6 +29,8 @@ Evidence IDs and execution IDs identify different records. Use only an `evidence
 Available relation types are `PRODUCED`, `CONSUMED_BY`, `TRANSFORMED_INTO`, `SUPERSEDED_BY`, `REPORTED_AS`, and `VALIDATED_BY`. Do not create a relationship from time order alone. `observed` requires a direct runtime or source reference; `reconstructed` requires code plus matching input/output evidence; `inferred` must state its inference and alternatives.
 
 Use `audit_memory` to create and update Findings, add evidence-backed relations, and retrieve a Finding by ID. Memory changes and history retrieval do not consume evidence investigation actions. Use `audit_evidence` to locate candidate evidence across all indexed materials; inspect coverage and indexing errors, then retrieve the full original record by evidence ID. Read the complete relevant context before deciding.
+
+If the host supplies a persisted review checkpoint after context compaction, resume its material pending checks and read the referenced complete evidence when needed. Consult current Findings for subsequent changes; retain each unresolved check or document the specific evidence that resolves it or prevents execution. Hosts exposing `audit_memory(action="checkpoint")` can retrieve the latest checkpoint, or an earlier one using `checkpoint_id`.
 
 ## Investigate from the concern toward the credited result
 
